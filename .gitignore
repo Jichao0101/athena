@@ -1,0 +1,23 @@
+# Local builds
+/build/
+/build-*/
+/cmake-build-*/
+/out/
+CMakeUserPresets.json
+compile_commands.json
+*.o
+*.obj
+*.a
+*.so
+*.so.*
+*.exe
+a.out
+
+# Local editor and test artifacts
+/.cache/
+/.idea/
+*.swp
+*.gcda
+*.gcno
+*.profraw
+.DS_Store
