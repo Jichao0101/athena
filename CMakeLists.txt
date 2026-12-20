@@ -12,9 +12,16 @@ add_executable(r1
     examples/from_scratch/r1/main.cpp
 )
 
-target_compile_options(r1 PRIVATE
-    -Wall
-    -Wextra
-    -Werror
-    -pedantic
+# R2 示例
+add_executable(r2
+    examples/from_scratch/r2/main.cpp
 )
+
+foreach(target r1 r2)
+    target_compile_options(${target} PRIVATE
+        -Wall
+        -Wextra
+        -Werror
+        -pedantic
+    )
+endforeach()
