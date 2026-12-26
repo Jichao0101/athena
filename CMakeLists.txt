@@ -25,3 +25,6 @@ foreach(target r1 r2)
         -pedantic
     )
 endforeach()
+
+include(CTest)
+add_subdirectory(examples/from_scratch/r3)

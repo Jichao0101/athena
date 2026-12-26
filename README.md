@@ -2,6 +2,10 @@
 
 Athena 是一个从零学习 C++ AI 工作流运行时的仓库。当前先用离线小程序验证执行语义，后续再依据平台设计提取可复用接口和实现。学习代码不计入平台 v0 或板端验收。
 
+## R3 续学入口
+
+[从单驾驶员 DMS 开始](examples/from_scratch/r3/README.md)。先跑完整示例，再按源码中的手写标记逐段实现。DMS 与 Aggregate 分开测试。
+
 ## 从 R1 开始
 
 在 `examples/from_scratch/r1/` 手写事件审核流程。根目录的 `test.cpp` 是独立草稿，不参与示例构建。首次克隆时可用 `mkdir -p examples/from_scratch/r1` 创建尚未提交源码的空目录。
