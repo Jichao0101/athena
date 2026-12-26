@@ -1,5 +1,5 @@
 // [先读] 从 makePlan 和 runtime.run 开始。示例和输出代码可直接使用。
-#include <dms.h>  // 构建时选择参考目录或手写目录，避免误用同级练习草稿。
+#include "dms.h"
 #include <iostream>
 
 int main() {

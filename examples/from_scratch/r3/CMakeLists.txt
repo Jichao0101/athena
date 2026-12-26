@@ -5,12 +5,9 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     include(CTest)
 endif()
 
-set(R3_HEADERS "${CMAKE_CURRENT_SOURCE_DIR}/reference" CACHE PATH
-    "Directory with the complete R3 reference or handwritten headers")
-
 function(r3_executable name source)
     add_executable(${name} ${source})
-    target_include_directories(${name} PRIVATE "${R3_HEADERS}")
+    target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_features(${name} PRIVATE cxx_std_17)
     set_target_properties(${name} PROPERTIES CXX_EXTENSIONS OFF)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")

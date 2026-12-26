@@ -2,16 +2,10 @@
 set -euo pipefail
 export LC_ALL=C
 
-# 可选参数指向包含全部七个头文件的手写目录。
 src=$(cd "$(dirname "$0")" && pwd)
-headers=${1:-"$src/reference"}
-if [[ ! -d "$headers" ]]; then
-    echo "Missing R3 headers directory: $headers" >&2
-    exit 1
-fi
 temp=$(mktemp -d)
 trap 'rm -f "$temp/demo" "$temp/tests" "$temp/aggregate" "$temp/error.log"; rmdir "$temp"' EXIT
-flags=(-std=c++17 -Wall -Wextra -Wpedantic -Werror -I "$headers")
+flags=(-std=c++17 -Wall -Wextra -Wpedantic -Werror -I "$src")
 g++ "${flags[@]}" "$src/main.cpp" -o "$temp/demo"
 "$temp/demo"
 g++ "${flags[@]}" "$src/tests/dms_tests.cpp" -o "$temp/tests"

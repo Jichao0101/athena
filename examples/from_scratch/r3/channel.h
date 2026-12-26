@@ -1,142 +1,136 @@
 #pragma once
-
-#include "write.h"
+#include "field.h"
 #include <functional>
+#include <memory>
 #include <optional>
-#include <set>
 #include <stdexcept>
-#include <utility>
+#include <typeindex>
 
-// 通道接口、数据存储和更新
-namespace r3 {
+namespace athena::detail {
 
-inline void check(bool ok) {
-    if (!ok) {
-        throw std::runtime_error("check failed");
-    }
-}
+using Batch = std::vector<std::any>;
 
-/*
-接口应该放在哪一层，首先取决于调用者需要在什么抽象层次完成操作
-如果某个操作需要由持有基类引用的通用框架完成，就需要考虑提供统一的基类接口。
-如果该操作依赖具体类型，则需要进一步将类型相关的部分封装到实现层
-*/
+// [手写 02] 实现通道接口和三种更新规则。屏障只在到齐并被消费后清空。
 struct IChannel {
     virtual ~IChannel() = default;
     virtual bool available() const = 0;
-    virtual bool update(const Batch& batch) = 0; // 声明统一更新契约
-    virtual bool consume() {
-        return false;
-    }
-};
-
-template<class T, class W = T>
-struct Channel : public IChannel { 
-    // 恢复具体写入类型
-    bool update(const Batch& batch) override final {
-        std::vector<W> values;
-        for (const auto& item : batch) {
-            const W& value = std::any_cast<W>(item);
-            values.push_back(value);
-        }
-        return apply(values);
-    }
-
-    virtual const T& get() const = 0;
-
-protected:
-    virtual bool apply(const std::vector<W>& values) = 0;
+    virtual bool update(const Batch&) = 0;
+    virtual bool consume() { return false; }
 };
 
 template<class T>
-struct LastValue : Channel<T> {
-private:
+struct Channel : IChannel {
+    virtual const T& get() const = 0;
+};
+
+template<class T>
+class LastValue final : public Channel<T> {
     std::optional<T> value;
 public:
-    bool available() const override final {
-        return value.has_value();
-    }
-    const T& get() const override final {
-        return value.value();
-    }
-    bool apply(const std::vector<T>& values) override final{
-        if (values.empty()) {
-            return false;
-        }
-        if (values.size() > 1) {
-            throw std::runtime_error("LastValue: too many values");
-        }
-        value = values.front();
+    bool available() const override { return value.has_value(); }
+    const T& get() const override { return value.value(); }
+    bool update(const Batch& batch) override {
+        if (batch.empty()) return false;
+        if (batch.size() != 1) throw std::logic_error("multiple writes to LastValue");
+        value.emplace(std::any_cast<const T&>(batch.front()));
         return true;
     }
 };
 
 template<class T>
-struct Aggregate : Channel<T> { 
-private:
+class Aggregate final : public Channel<T> {
     using Reducer = std::function<T(const T&, const T&)>;
     T value;
-    Reducer reducer;
+    Reducer merge;
 public:
-    Aggregate(T initial, Reducer reducer)
-        : value(std::move(initial))
-        , reducer(std::move(reducer)) {
+    Aggregate(T initial, Reducer fn) : value(std::move(initial)), merge(std::move(fn)) {
+        if (!merge) throw std::invalid_argument("empty reducer");
     }
-    bool available() const override final {
-        return true;
-    }
-
-    const T& get() const override final {
-        return value;
-    }
-
-    bool apply(const std::vector<T>& values) override final {
-        if (values.empty()) {
-            return false;
-        }
-        for (const auto& delta : values) {
-            this->value = reducer(this->value, delta);
-        }
-        return !values.empty();
+    bool available() const override { return true; }
+    const T& get() const override { return value; }
+    bool update(const Batch& batch) override {
+        for (const auto& item : batch) value = merge(value, std::any_cast<const T&>(item));
+        return !batch.empty();
     }
 };
 
-using Names = std::set<Id>;
-
-struct Barrier : public Channel<Names, Id> {
-    explicit Barrier(Names ids)
-        : expected(ids) {
-            check(!ids.empty());
+// 控制信号只有到齐与消费语义，不作为业务函数的参数。
+class Barrier final : public IChannel {
+    Names expected, arrived;
+public:
+    explicit Barrier(Names ids) : expected(std::move(ids)) {
+        if (expected.empty()) throw std::invalid_argument("empty join");
     }
-
-    bool available() const override final {
-        return arrived == expected;
-    }
-
-    const Names& get() const override final {
-        check(available());
-        return arrived;
-    }
-
-    bool consume() override final {
-        if (!available()) {
-            return false;
-        }
+    bool available() const override { return arrived == expected; }
+    bool consume() override {
+        if (!available()) return false;
         arrived.clear();
         return true;
     }
-
-    bool apply(const std::vector<Id>& ids) override final { 
-        auto before = arrived.size();
-        for (const auto& id : ids) {
-            check(expected.count(id));
+    bool update(const Batch& batch) override {
+        const auto before = arrived.size();
+        for (const auto& item : batch) {
+            const auto& id = std::any_cast<const std::string&>(item);
+            if (!expected.count(id)) throw std::logic_error("unexpected sender: " + id);
             arrived.insert(id);
         }
-        return arrived.size() > before;
+        return before != arrived.size();
     }
-private:
-    Names expected;
-    Names arrived;
-
 };
-}
+
+// [手写 03] 实现 Store 和 Layout。同一字段复用工厂，每次运行创建独立实例。
+struct Store {
+    std::map<std::string, std::unique_ptr<IChannel>> data;
+    Versions version;
+
+    template<class T>
+    const Channel<T>& channel(const Field<T>& f) const {
+        auto it = data.find(f.name);
+        if (it == data.end()) throw std::invalid_argument("unknown field: " + f.name);
+        auto* typed = dynamic_cast<const Channel<T>*>(it->second.get());
+        if (!typed) throw std::invalid_argument("wrong field type: " + f.name);
+        return *typed;
+    }
+
+    template<class T>
+    const T& read(const Field<T>& f) const {
+        const auto& ch = channel(f);
+        if (!ch.available()) throw std::logic_error("missing input: " + f.name);
+        return ch.get();
+    }
+};
+
+struct Layout {
+    using Factory = std::function<std::unique_ptr<IChannel>()>;
+    std::map<std::string, Factory> factories;
+    std::map<std::string, std::type_index> types;
+
+    template<class T>
+    void declare(const Field<T>& f, Factory make) {
+        if (f.name.empty() || f.name.front() == '$')
+            throw std::invalid_argument("invalid field: " + f.name);
+        if (!types.emplace(f.name, typeid(T)).second)
+            throw std::invalid_argument("duplicate policy: " + f.name);
+        factories.emplace(f.name, std::move(make));
+    }
+
+    template<class T>
+    void ensure(const Field<T>& f) {
+        auto it = types.find(f.name);
+        if (it == types.end())
+            declare(f, [] { return std::make_unique<LastValue<T>>(); });
+        else if (it->second != typeid(T))
+            throw std::invalid_argument("field type conflict: " + f.name);
+    }
+
+    Store create() const {
+        Store store;
+        for (const auto& [key, make] : factories) {
+            store.data.emplace(key, make());
+            store.version.emplace(key, 0);
+        }
+        return store;
+    }
+};
+
+} // namespace athena::detail
